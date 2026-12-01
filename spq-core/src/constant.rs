@@ -6,6 +6,7 @@ use ordered_float::OrderedFloat;
 
 use crate::{
     error::{anyhow, Result},
+    spirv::FPEncoding,
     ty::{ScalarType, Type},
     var::SpecId,
 };
@@ -27,6 +28,11 @@ pub enum ConstantValue {
     F16(OrderedFloat<f16>),
     F32(OrderedFloat<f32>),
     F64(OrderedFloat<f64>),
+    /// Raw little-endian bits of a float with an explicit SPIR-V encoding.
+    EncodedFloat {
+        encoding: FPEncoding,
+        bytes: Box<[u8]>,
+    },
 }
 impl From<&[u32]> for ConstantValue {
     fn from(x: &[u32]) -> Self {
@@ -148,6 +154,21 @@ impl ConstantValue {
                     let x = f64::from_le_bytes([x[0], x[1], x[2], x[3], x[4], x[5], x[6], x[7]]);
                     Ok(ConstantValue::F64(OrderedFloat(x)))
                 }
+                ScalarType::EncodedFloat { bits, encoding } => {
+                    let width = (bits / 8) as usize;
+                    // SPIR-V pads literals to whole words.
+                    if width == 0 || (x.len() != width && x.len() != width.next_multiple_of(4)) {
+                        return Err(anyhow!(
+                            "cannot parse {:?} from {} bytes",
+                            scalar_ty,
+                            x.len()
+                        ));
+                    }
+                    Ok(ConstantValue::EncodedFloat {
+                        encoding: *encoding,
+                        bytes: x[..width].into(),
+                    })
+                }
                 _ => Err(anyhow!(
                     "cannot parse {:?} from {} bytes",
                     scalar_ty,
@@ -186,7 +207,7 @@ impl ConstantValue {
 
     pub fn to_typeless(&self) -> Option<Box<[u8]>> {
         match self {
-            Self::Typeless(x) => Some(x.clone()),
+            Self::Typeless(x) | Self::EncodedFloat { bytes: x, .. } => Some(x.clone()),
             Self::S8(x) => Some(Box::new(x.to_le_bytes())),
             Self::S16(x) => Some(Box::new(x.to_le_bytes())),
             Self::S32(x) => Some(Box::new(x.to_le_bytes())),
