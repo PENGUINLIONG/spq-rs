@@ -7,7 +7,9 @@ pub mod reg;
 pub mod walk;
 
 pub use self::{reg::TypeRegistry, walk::Walk};
-pub use crate::spirv::{Dim, ImageFormat, StorageClass};
+pub use crate::spirv::{Dim, FPEncoding, ImageFormat, StorageClass};
+
+use crate::spirv::Op;
 
 pub trait SpirvType {
     /// Minimum size of the type in bytes if it can be represented in-memory.
@@ -53,8 +55,14 @@ pub enum ScalarType {
     },
     /// IEEE 754 floating-point number.
     Float {
-        /// Number of bytes the float takes.
+        /// Bit width of the float.
         bits: u32,
+    },
+    /// Floating-point number with an explicit SPIR-V encoding.
+    EncodedFloat {
+        /// Bit width of the float.
+        bits: u32,
+        encoding: FPEncoding,
     },
 }
 impl ScalarType {
@@ -95,7 +103,7 @@ impl SpirvType for ScalarType {
             Self::Void => None,
             Self::Boolean => None,
             Self::Integer { bits, .. } => Some((*bits / 8) as usize),
-            Self::Float { bits } => Some((*bits / 8) as usize),
+            Self::Float { bits } | Self::EncodedFloat { bits, .. } => Some((*bits / 8) as usize),
         }
     }
 }
@@ -109,6 +117,7 @@ impl fmt::Display for ScalarType {
                 false => write!(f, "u{}", bits),
             },
             Self::Float { bits } => write!(f, "f{}", bits),
+            Self::EncodedFloat { bits, encoding } => write!(f, "f{}<{:?}>", bits, encoding),
         }
     }
 }
@@ -639,6 +648,9 @@ pub enum Type {
     /// Ray query payload type (`rayQueryEXT`). Only available with `RayQueryKHR`
     /// capability enabled.
     RayQuery(RayQueryType),
+    /// A shader-internal type without a host memory layout, identified by its
+    /// declaration opcode (e.g. a cooperative matrix or tensor layout).
+    Opaque(Op),
 }
 impl Type {
     pub fn min_nbyte(&self) -> Option<usize> {
@@ -658,6 +670,7 @@ impl Type {
             Type::DeviceAddress(x) => x.min_nbyte(),
             Type::DevicePointer(x) => x.min_nbyte(),
             Type::RayQuery(x) => x.min_nbyte(),
+            Type::Opaque(_) => None,
         }
     }
     pub fn nbyte(&self) -> Option<usize> {
@@ -677,6 +690,7 @@ impl Type {
             Type::DeviceAddress(x) => x.nbyte(),
             Type::DevicePointer(x) => x.nbyte(),
             Type::RayQuery(x) => x.nbyte(),
+            Type::Opaque(_) => None,
         }
     }
     pub fn member_offset(&self, member_index: usize) -> Option<usize> {
@@ -696,6 +710,7 @@ impl Type {
             Type::DeviceAddress(x) => x.member_offset(member_index),
             Type::DevicePointer(x) => x.member_offset(member_index),
             Type::RayQuery(x) => x.member_offset(member_index),
+            Type::Opaque(_) => None,
         }
     }
     pub fn access_ty(&self) -> Option<AccessType> {
@@ -715,6 +730,7 @@ impl Type {
             Type::DeviceAddress(x) => x.access_ty(),
             Type::DevicePointer(x) => x.access_ty(),
             Type::RayQuery(x) => x.access_ty(),
+            Type::Opaque(_) => None,
         }
     }
 
@@ -809,6 +825,7 @@ impl fmt::Display for Type {
             Type::DeviceAddress(x) => x.fmt(f),
             Type::DevicePointer(x) => x.fmt(f),
             Type::RayQuery(x) => x.fmt(f),
+            Type::Opaque(op) => write!(f, "{:?}", op),
         }
     }
 }

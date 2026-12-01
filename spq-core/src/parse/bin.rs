@@ -1,8 +1,10 @@
-use anyhow::Result;
-use spirv::{MAJOR_VERSION, MINOR_VERSION};
+use anyhow::{bail, Result};
+use spirv::{MAGIC_NUMBER, MAJOR_VERSION, MINOR_VERSION};
 use std::{convert::TryInto, iter::FromIterator};
 
 use super::Instrs;
+
+const HEADER_LEN: usize = 5;
 
 #[derive(Debug, Clone)]
 pub struct SpirvHeader {
@@ -15,7 +17,7 @@ pub struct SpirvHeader {
 impl Default for SpirvHeader {
     fn default() -> Self {
         SpirvHeader {
-            magic: 0x07230203,
+            magic: MAGIC_NUMBER,
             version: ((MAJOR_VERSION as u32) << 16) | ((MINOR_VERSION as u32) << 8),
             generator: 0,
             bound: 0,
@@ -62,14 +64,14 @@ impl FromIterator<u32> for SpirvBinary {
 }
 impl From<&[u8]> for SpirvBinary {
     fn from(x: &[u8]) -> Self {
-        if x.len() == 0 {
+        if x.len() % 4 != 0 {
             return SpirvBinary::default();
         }
         x.chunks_exact(4)
             .map(|x| x.try_into().unwrap())
-            .map(match x[0] {
-                0x03 => u32::from_le_bytes,
-                0x07 => u32::from_be_bytes,
+            .map(match x.get(..4) {
+                Some(magic) if magic == MAGIC_NUMBER.to_le_bytes() => u32::from_le_bytes,
+                Some(magic) if magic == MAGIC_NUMBER.to_be_bytes() => u32::from_be_bytes,
                 _ => return SpirvBinary::default(),
             })
             .collect::<SpirvBinary>()
@@ -95,16 +97,19 @@ impl SpirvBinary {
             .collect::<Vec<u8>>()
     }
 
-    pub fn instrs(&self) -> Result<Instrs> {
-        const HEADER_LEN: usize = 5;
-        Instrs::new(&self.words()[HEADER_LEN..])
+    pub fn instrs(&self) -> Result<Instrs<'_>> {
+        let words = self.words();
+        if words.len() < HEADER_LEN {
+            bail!("missing or incomplete SPIR-V header");
+        }
+        if words[0] != MAGIC_NUMBER {
+            bail!("invalid SPIR-V magic number");
+        }
+        Instrs::new(&words[HEADER_LEN..])
     }
 
     pub fn header(&self) -> Option<SpirvHeader> {
-        let header = &self.words()[..5];
-        if header.len() < 5 {
-            return None;
-        }
+        let header = self.words().get(..HEADER_LEN)?;
         Some(SpirvHeader {
             magic: header[0],
             version: header[1],

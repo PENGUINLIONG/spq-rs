@@ -21,8 +21,8 @@ impl<'a> Instrs<'a> {
 
     fn load_next(&mut self) -> Result<()> {
         let mut new_cache = None;
-        while let Some(head) = self.inner.first() {
-            let len = ((*head as u32) >> 16) as usize;
+        if let Some(head) = self.inner.first() {
+            let len = (*head >> 16) as usize;
             // Report zero-length instructions.
             if len == 0 {
                 bail!("instruction length is zero");
@@ -33,11 +33,8 @@ impl<'a> Instrs<'a> {
                 self.inner = &self.inner[len..];
                 new_cache = Some(instr);
             } else {
-                if len < self.inner.len() {
-                    bail!("instruction is truncated");
-                }
+                bail!("instruction is truncated");
             }
-            break;
         }
 
         self.cache = new_cache;
@@ -78,18 +75,24 @@ impl Instr {
     pub fn opcode(&self) -> u32 {
         self.inner[0] & 0xFFFF
     }
+    /// Get the instruction op, returning an error for an unknown opcode.
+    pub fn try_op(&self) -> Result<Op> {
+        let opcode = self.opcode();
+        Op::from_u32(opcode).ok_or_else(|| anyhow!("unknown SPIR-V opcode {}", opcode))
+    }
     /// Get the instruction op.
+    ///
+    /// # Panics
+    /// Panics if the opcode is not known to the SPIR-V grammar.
     pub fn op(&self) -> Op {
-        Op::from_u32(self.opcode()).unwrap()
+        self.try_op().unwrap()
     }
     /// Get the word count of the instruction, including the first word
     /// containing the word count and opcode.
     pub fn word_count(&self) -> usize {
         self.inner.len()
     }
-    /// Get an instruction operand reader. The reader does NO boundary checking
-    /// so the user code MUST make sure the implementation follows the
-    /// specification.
+    /// Get a reader for this instruction's operand words.
     pub fn operands(&self) -> Operands<'_> {
         Operands(&self.inner[1..])
     }
@@ -107,7 +110,10 @@ impl ToOwned for Instr {
 }
 impl fmt::Debug for Instr {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{:?} {:?}", self.op(), &self.inner[1..])
+        match Op::from_u32(self.opcode()) {
+            Some(op) => write!(f, "{:?} {:?}", op, &self.inner[1..]),
+            None => write!(f, "opcode {} {:?}", self.opcode(), &self.inner[1..]),
+        }
     }
 }
 
